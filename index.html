@@ -157,6 +157,12 @@ footer{color:#bfe3f2;text-align:center;font-size:.85rem;margin-top:1.2rem}
 .captain-row:first-of-type{border-top:none}
 .lookgrid.sm .lookbtn img{height:64px}
 h1.title{font-family:"DotGothic16","Noto Sans TC",sans-serif;color:#fff;text-align:center;font-size:1.45rem;margin:.4rem 0 .8rem;text-shadow:3px 3px 0 rgba(4,40,55,.6)}
+.pixel-panel[id]{scroll-margin-top:12px}
+.btn.progress:disabled{opacity:.8;background:#eef2f5;color:var(--dim);box-shadow:2px 2px 0 var(--shadow)}
+.jumpbar{display:flex;gap:.45rem;flex-wrap:wrap;margin:0 0 1rem}
+.jumpbar .btn{flex:1;white-space:nowrap}
+.whochip{display:inline-block;font-size:.72rem;font-weight:700;border:2px solid var(--border);background:#eef2f5;color:var(--dim);padding:0 .4rem;margin:.15rem .3rem 0 0}
+.whochip.on{background:#c9f2d4;color:var(--text)}
 </style>
 </head>
 <body>
@@ -348,7 +354,7 @@ var device=loadDevice();
 function saveDevice(){ try{ localStorage.setItem(DEVICE_KEY,JSON.stringify(device)); }catch(e){} }
 function clearDevice(){ device=null; try{ localStorage.removeItem(DEVICE_KEY); }catch(e){} }
 function deviceToken(){ if(!device) device={me:-1,token:Date.now().toString(36)+Math.random().toString(36).slice(2,10)}; return device.token; }
-var me=device?device.me:0, entered=!!device, onboardStep="who", pendingLook=null, tab="home", selectedDay=0, wishFilter="全部", targetIdx=1, selPlace=null, pendingAdvance=false;
+var me=device?device.me:0, entered=!!device, onboardStep="who", pendingLook=null, tab="home", selectedDay=0, wishFilter="全部", targetIdx=1, selPlace=null, pendingAdvance=false, chalTarget=0;
 var booting=true, claiming=false;
 setTimeout(function(){ if(booting){ booting=false; render(); } },5000);
 var syncStatus="loading", syncMsg="連線中…", lastJSON="", saveTimer=null, dirty=false, pendingRender=false;
@@ -358,7 +364,26 @@ function normalize(st){
  Object.keys(d).forEach(function(k){ if(st[k]!==undefined) d[k]=st[k]; });
  d.members=MEMBERS.map(function(_,i){ var m=defaultMember(), o=(st.members||[])[i]||{};
    Object.keys(m).forEach(function(k){ if(o[k]!==undefined) m[k]=o[k]; }); return m; });
+ /* photos: one copy per member. Legacy shared format {scene:memberIdx}
+    becomes {scene:{memberIdx:1}} so the original checker keeps that scene. */
+ var ph={};
+ if(d.photos&&typeof d.photos==="object") Object.keys(d.photos).forEach(function(k){
+   var v=d.photos[k], o={};
+   if(typeof v==="number"){ if(MEMBERS[v]) o[v]=1; }
+   else if(v&&typeof v==="object") Object.keys(v).forEach(function(mi){
+     if(v[mi]&&MEMBERS[mi]) o[mi]=1; });
+   if(Object.keys(o).length) ph[k]=o;
+ });
+ d.photos=ph;
  return d;
+}
+function photoDone(scene,mi){
+ var v=S.photos[scene];
+ if(typeof v==="number") return v===mi;
+ return !!(v&&v[mi]);
+}
+function photoCount(mi){
+ return PHOTO_SCENES.filter(function(_,i){return photoDone(i,mi);}).length;
 }
 function questsDone(){return Object.keys(S.quests).filter(function(k){return S.quests[k];}).length;}
 function wishesGot(){return Object.keys(S.wishes).filter(function(k){return S.wishes[k];}).length;}
@@ -483,7 +508,7 @@ function subscribeRealtime(){
 }
 
 /* ---------- shared bits ---------- */
-function panel(title,body){return '<section class="pixel-panel"><div class="panel-head"><h2>'+title+'</h2></div>'+body+'</section>';}
+function panel(title,body,id){return '<section class="pixel-panel"'+(id?' id="'+id+'"':"")+'><div class="panel-head"><h2>'+title+'</h2></div>'+body+'</section>';}
 function bar(pct,color){pct=Math.max(0,Math.min(100,pct));return '<div class="pixel-bar"><div style="width:'+pct+'%;background:'+color+'"></div></div>';}
 function petImg(m,h){ if(m.pet===null||m.pet===undefined||!PET_POOL[m.pet]) return "";
  return '<img class="pet" src="'+IMG["pet-"+PET_POOL[m.pet][0]]+'" alt="'+esc(PET_POOL[m.pet][1])+'">'; }
@@ -534,21 +559,21 @@ function fortuneFor(date,name){
  var lucky=FORTUNE_LUCKY[Math.floor(r()*FORTUNE_LUCKY.length)];
  return {grade:grade,subs:subs,advice:advice,lucky:lucky,coins:FORTUNE_COINS[grade]};
 }
+function fortuneDrawnOn(t,mi){ var f=S.fortunes[t]; if(f===undefined||f===null) return false; if(typeof f==="number") return true; return !!f[mi]; }
+function fortuneDaysFor(mi){ return Object.keys(S.fortunes).filter(function(t){return fortuneDrawnOn(t,mi);}).length; }
 function fortunePanel(){
- var t=todayStr(), drawn=!!S.fortunes[t];
- var body='<p class="small dim" style="margin-top:0">'+fmtDate(t)+'・一鍵抽全隊五人的幸運籤，金幣依籤運入帳（每天一次）。</p>';
- if(!drawn){
-  body+='<button class="btn pink" data-act="fortune" style="width:100%">🔮 一鍵抽全隊幸運籤</button>';
- }else{
-  body+='<div class="fortune-grid">'+MEMBERS.map(function(m){
+ var t=todayStr(), mine=fortuneDrawnOn(t,me);
+ var body='<p class="small dim" style="margin-top:0">'+fmtDate(t)+'・每人抽自己的幸運籤，金幣依籤運入帳（每天一次）。</p>';
+ if(!mine) body+='<p style="margin:.2rem 0 .7rem"><button class="btn pink" data-act="fortune" style="width:100%">🔮 抽我的幸運籤（'+esc(MEMBERS[me].name)+'）</button></p>';
+ body+='<div class="fortune-grid">'+MEMBERS.map(function(m,mi){
+   if(!fortuneDrawnOn(t,mi)) return '<div class="fcard" style="opacity:.55"><div class="font-pixel" style="font-weight:700">'+esc(m.name)+(mi===me?"（我）":"")+'</div><div class="grade">？</div><div class="small dim">還沒抽籤</div></div>';
    var f=fortuneFor(t,m.name);
-   return '<div class="fcard"><div class="font-pixel" style="font-weight:700">'+esc(m.name)+'</div>'
+   return '<div class="fcard"><div class="font-pixel" style="font-weight:700">'+esc(m.name)+(mi===me?"（我）":"")+'</div>'
     +'<div class="grade">'+f.grade+'</div>'
     +'<div class="small">'+f.subs.map(function(s){return s[0].replace("運","")+" "+s[1];}).join("・")+'</div>'
     +'<p class="small" style="margin:.45rem 0">'+esc(f.advice)+'</p>'
     +'<div class="small">幸運物：<b>'+esc(f.lucky)+'</b>・金幣 +'+f.coins+'</div></div>';
   }).join("")+'</div>';
- }
  return panel("🔮 今日幸運籤",body);
 }
 var RANDOM_QUESTS=["跟一位隊友交換今天拍的最好看照片","買一樣沒吃過的日本零食分全隊","在雪地寫下全隊名字拍照","找到一台有賣熱飲的自動販賣機請自己喝","學一句日文教全隊唸","幫全隊拍一張搞笑合照","在便利商店找到台灣沒有的商品","數一數今天走了幾步，猜最接近的人得金幣","找到一隻貓或狗的圖案拍照","把今天的戰利品排好拍開箱照"];
@@ -594,8 +619,66 @@ function questRow(q,i){
  return '<div class="quest'+(on?" done":"")+'"><button class="qcheck'+(on?" on":"")+'" data-act="quest" data-i="'+i+'" aria-label="完成任務">'+(on?"✓":"")+'</button>'
   +'<div class="qt"><span class="tag">'+esc(q.category)+'</span><span class="qtitle">'+esc(q.title)+'</span> '+mapLink(q.mapQuery)+'</div></div>';
 }
+function captainTargetChips(target){
+ return '<div class="chips">'+MEMBERS.map(function(m,i){
+   return '<button class="chip'+(i===target?" on":"")+'" data-act="chal-target" data-i="'+i+'" aria-pressed="'+(i===target)+'">'+esc(m.name)+(i===me?"（我）":"")+'</button>';
+ }).join("")+'</div>';
+}
+function challengePanel(){
+ var captain=(me===0), target=captain?chalTarget:me;
+ var head=captain
+  ?'<p class="small dim" style="margin-top:0">你是隊長：先選隊員，再幫他按完成領金幣。任何語言都可以，每項有次數上限。</p>'
+   +captainTargetChips(target)
+  :'<p class="small dim" style="margin-top:0">任何語言都可以，記得帶台灣小零食。完成後跟隊長「游」說，由隊長幫你按完成領金幣。</p>';
+ var rows=CHALLENGES.map(function(c,i){
+   var n=S.members[target].challenges[i]||0, cap=c[3];
+   var btn=captain
+    ?'<button class="qcheck'+(n>=cap?" on":"")+'" data-act="challenge" data-i="'+i+'" data-m="'+target+'" '+(n>=cap?"disabled":"")+' aria-label="幫'+esc(MEMBERS[target].name)+'完成挑戰">'+(n>=cap?"✓":"+")+'</button>'
+    :'<span class="qcheck'+(n>=cap?" on":"")+'" style="display:inline-flex;align-items:center;justify-content:center" aria-hidden="true">'+(n>=cap?"✓":n)+'</span>';
+   return '<div class="quest'+(n>=cap?" done":"")+'">'+btn
+    +'<div class="qt"><span class="qtitle"><b>'+esc(c[0])+'</b>（'+n+"/"+cap+"・+"+c[2]+' 金幣）</span><div class="small dim">'+esc(c[1])+'</div></div></div>';
+ }).join("");
+ return panel("🤝 在地互動挑戰（"+esc(MEMBERS[target].name)+(captain?"・隊長幫按":"")+"）",head+rows,"challenge-panel");
+}
+function hiddenPanel(){
+ var captain=(me===0), target=captain?chalTarget:me;
+ var head=captain
+  ?'<p class="small dim" style="margin-top:0">你是隊長：先選隊員，達標後幫他按領取，金幣入他的帳。</p>'
+   +captainTargetChips(target)
+  :'<p class="small dim" style="margin-top:0">這是你的進度。達標後跟隊長「游」說，由隊長幫你按領取。</p>';
+ var rows=HIDDEN.map(function(h,i){
+   var st=hiddenStatus(i,target), claimed=!!S.members[target].hiddenClaimed[i];
+   var btn;
+   if(claimed) btn='<button class="btn sm progress" disabled>已領取 ✓</button>';
+   else if(captain&&st.met) btn='<button class="btn sm green" data-act="hidden" data-i="'+i+'" data-m="'+target+'">幫'+esc(MEMBERS[target].name)+'領取 +'+h[2]+'</button>';
+   else if(st.met) btn='<button class="btn sm progress" disabled>'+(st.manual?"發生了":"已達成")+'・找隊長領取</button>';
+   else btn='<button class="btn sm progress" disabled>未達成 '+st.label+'</button>';
+   return '<div class="quest'+(claimed?" done":"")+'"><div class="qt"><span class="qtitle"><b>'+esc(h[0])+'</b>（+'+h[2]+' 金幣）</span>'
+    +'<div class="small dim">'+esc(h[1])+"・進度 "+st.label+'</div></div>'+btn+'</div>';
+ }).join("");
+ return panel("⭐ 隱藏任務（"+esc(MEMBERS[target].name)+(captain?"・隊長幫領":"")+"）",head+rows,"hidden-panel");
+}
+function photoPanel(){
+ var head='<p class="small dim" style="margin-top:0">每人各一份：你打勾的是你自己的，不會影響別人。拍滿 5 張可領隱藏任務「攝影師之眼」（找隊長領取）。</p>'
+  +'<p class="small" style="margin:.2rem 0 .4rem">'+MEMBERS.map(function(m,mi){
+     return esc(m.name)+(mi===me?"（我）":"")+" "+photoCount(mi)+"/"+PHOTO_SCENES.length;
+    }).join("・")+'</p>';
+ var rows=PHOTO_SCENES.map(function(s,i){
+   var on=photoDone(i,me);
+   var who=MEMBERS.filter(function(_,mi){return photoDone(i,mi);})
+     .map(function(m){return esc(m.name);}).join("、");
+   return '<div class="quest'+(on?" done":"")+'"><button class="qcheck'+(on?" on":"")+'" data-act="photo" data-i="'+i+'" aria-pressed="'+on+'" aria-label="'+esc(s)+'（'+esc(MEMBERS[me].name)+'自己的）">'+(on?"✓":"")+'</button>'
+    +'<div class="qt"><span class="qtitle">'+esc(s)+'</span>'
+    +'<div class="small dim">'+(who?"已拍到："+who:"還沒人拍到")+'</div></div></div>';
+ }).join("");
+ return panel("📸 照片牆任務（"+esc(MEMBERS[me].name)+"・一人一份）",head+rows,"photo-panel");
+}
 function questsPage(){
- var html=panel("🗓️ 選關卡（12 天）",'<div class="daygrid">'+DATA.days.map(function(d,i){
+ var html='<div class="jumpbar">'
+  +'<button class="btn sm alt" data-act="jump" data-target="hidden-panel">⭐ 隱藏任務</button>'
+  +'<button class="btn sm alt" data-act="jump" data-target="challenge-panel">🤝 在地互動</button>'
+  +'<button class="btn sm alt" data-act="jump" data-target="photo-panel">📸 照片牆</button></div>';
+ html+=panel("🗓️ 選關卡（12 天）",'<div class="daygrid">'+DATA.days.map(function(d,i){
    var qs=DATA.quests.map(function(q,qi){return [q,qi];}).filter(function(p){return p[0].date===d.date;});
    var dn=qs.filter(function(p){return S.quests[p[1]];}).length;
    return '<button class="daybtn'+(i===selectedDay?" on":"")+'" data-act="day" data-i="'+i+'">'+fmtDate(d.date)+'<br>'+esc(d.area)+'<br><span class="done">'+dn+"/"+qs.length+(dn===qs.length&&qs.length?" ★":"")+'</span></button>';
@@ -616,35 +699,17 @@ function questsPage(){
     +'<p style="margin:.5rem 0 0"><button class="btn sm '+(picked?"green":"alt")+'" data-act="choice" data-k="'+c.key+'">'+(picked?"✅ 已選這條":"選這條")+'</button> '+mapLink(c.mapQuery)+'</p></div>';
   }).join("")+'<p class="small dim">1/11 橫濱港未來已由千瑾選定，見行程。</p>');
  }
- html+=panel("🤝 在地互動挑戰（"+esc(MEMBERS[me].name)+"）",
-  '<p class="small dim" style="margin-top:0">任何語言都可以，記得帶台灣小零食。完成得金幣，每項有次數上限。</p>'
-  +CHALLENGES.map(function(c,i){
-    var n=S.members[me].challenges[i]||0, cap=c[3];
-    return '<div class="quest'+(n>=cap?" done":"")+'"><button class="qcheck'+(n>=cap?" on":"")+'" data-act="challenge" data-i="'+i+'" '+(n>=cap?"disabled":"")+' aria-label="完成挑戰">'+(n>=cap?"✓":"+")+'</button>'
-     +'<div class="qt"><span class="qtitle"><b>'+esc(c[0])+'</b>（'+n+"/"+cap+"・+"+c[2]+' 金幣）</span><div class="small dim">'+esc(c[1])+'</div></div></div>';
-  }).join(""));
- html+=panel("📸 照片牆任務",
-  '<p class="small dim" style="margin-top:0">拍到指定場景就打勾，照片越多獎勵越多（隱藏任務「攝影師之眼」）。</p>'
-  +PHOTO_SCENES.map(function(s,i){
-    var who=S.photos[i], on=who!==undefined;
-    return '<div class="quest'+(on?" done":"")+'"><button class="qcheck'+(on?" on":"")+'" data-act="photo" data-i="'+i+'">'+(on?"✓":"")+'</button>'
-     +'<div class="qt"><span class="qtitle">'+esc(s)+'</span>'+(on?' <span class="small dim">by '+esc(MEMBERS[who].name)+'</span>':"")+'</div></div>';
-  }).join(""));
- html+=panel("⭐ 隱藏任務（"+esc(MEMBERS[me].name)+"）",HIDDEN.map(function(h,i){
-   var st=hiddenStatus(i), claimed=!!S.members[me].hiddenClaimed[i];
-   return '<div class="quest'+(claimed?" done":"")+'"><div class="qt"><span class="qtitle"><b>'+esc(h[0])+'</b>（+'+h[2]+' 金幣）</span>'
-    +'<div class="small dim">'+esc(h[1])+"・進度 "+st.label+'</div></div>'
-    +(claimed?'<span class="tag">已領取</span>':st.met?'<button class="btn sm green" data-act="hidden" data-i="'+i+'">領取</button>':'<span class="tag">未達成</span>')
-    +'</div>';
- }).join(""));
+ html+=hiddenPanel();
+ html+=challengePanel();
+ html+=photoPanel();
  return html;
 }
-function hiddenStatus(i){
- var m=S.members[me];
+function hiddenStatus(i,mi){
+ if(mi===undefined||!MEMBERS[mi]) mi=me;
+ var m=S.members[mi];
  var foodGot=DATA.wishes.filter(function(w,wi){return S.wishes[wi]&&["美食","拉麵","牛舌","法式吐司"].indexOf(w.category)>=0;}).length;
- var myPhotos=Object.keys(S.photos).filter(function(k){return S.photos[k]===me;}).length;
- var myExp=S.expenses.filter(function(e){return e.by===me;}).length;
- var vals=[[foodGot,5],[m.cardsDrawn,3],[Object.keys(S.fortunes).length,3],[myPhotos,5],[myExp,5],
+ var myExp=S.expenses.filter(function(e){return e.by===mi;}).length;
+ var vals=[[foodGot,5],[m.cardsDrawn,3],[fortuneDaysFor(mi),3],[photoCount(mi),5],[myExp,5],
    [questsDone(),20],[m.usedCards,2],[null,null],[null,null],[null,null]];
  var v=vals[i];
  if(v[0]===null) return {met:true,label:"發生了就領",manual:true};
@@ -927,7 +992,7 @@ function summaryPage(){
                     :'<p class="small dim">帳目已平衡，不用互相轉帳。</p>')
   +'<p class="small dim">金幣排名：'+MEMBERS.map(function(m,i){return [m.name,S.members[i].coins];})
       .sort(function(a,b){return b[1]-a[1];}).map(function(p){return p[0]+" "+p[1];}).join("・")+'</p>');
- html+=panel("⚠️ 危險區",
+ if(me===0) html+=panel("⚠️ 危險區（隊長專用）",
    '<p class="small dim" style="margin-top:0">重置會清掉全隊所有進度（任務、帳本、寵物、職業、寶物），五人同步一起歸零。</p>'
   +'<button class="btn alt" data-act="reset">重置全部進度</button>');
  return html;
@@ -1044,31 +1109,52 @@ document.addEventListener("click",function(ev){
   mutate(function(){ S.choice110=(S.choice110===k?"A":k); },
     MEMBERS[me].name+" 把 1/10 路線選成「"+c.name+"」");
  }
+ else if(act==="jump"){
+  var jt=document.getElementById(el.getAttribute("data-target"));
+  if(jt) jt.scrollIntoView({behavior:"smooth",block:"start"});
+ }
+ else if(act==="chal-target"){ if(me===0&&MEMBERS[i]){ chalTarget=i; render(); } }
  else if(act==="challenge"){
-  var c=CHALLENGES[i];
+  if(me!==0){ toast("挑戰完成由隊長「游」幫大家按"); return; }
+  var c=CHALLENGES[i], tm=Number(el.getAttribute("data-m"));
+  if(!MEMBERS[tm]) tm=chalTarget;
+  if((S.members[tm].challenges[i]||0)>=c[3]) return;
   mutate(function(){
-   var m=S.members[me]; m.challenges[i]=(m.challenges[i]||0)+1; m.coins+=c[2];
-  },MEMBERS[me].name+" 完成互動挑戰「"+c[0]+"」，+"+c[2]+" 金幣");
+   var m=S.members[tm]; m.challenges[i]=(m.challenges[i]||0)+1; m.coins+=c[2];
+  },"隊長游 幫 "+MEMBERS[tm].name+" 完成互動挑戰「"+c[0]+"」，"+MEMBERS[tm].name+" +"+c[2]+" 金幣");
  }
  else if(act==="photo"){
-  var adding=S.photos[i]===undefined;
+  /* one copy per member: toggling only ever touches my own entry */
+  if(!PHOTO_SCENES[i]) return;
+  var adding=!photoDone(i,me);
   mutate(function(){
-   if(S.photos[i]!==undefined) delete S.photos[i]; else S.photos[i]=me;
+   var v=S.photos[i];
+   if(typeof v==="number"){ v={}; v[S.photos[i]]=1; }
+   if(!v||typeof v!=="object") v={};
+   if(v[me]) delete v[me]; else v[me]=1;
+   if(Object.keys(v).length) S.photos[i]=v; else delete S.photos[i];
   },adding?MEMBERS[me].name+" 拍到照片場景「"+PHOTO_SCENES[i]+"」":null);
  }
  else if(act==="hidden"){
-  var h=HIDDEN[i];
-  mutate(function(){ S.members[me].hiddenClaimed[i]=1; S.members[me].coins+=h[2]; },
-   MEMBERS[me].name+" 達成隱藏任務「"+h[0]+"」，+"+h[2]+" 金幣");
+  if(me!==0){ toast("隱藏任務由隊長「游」幫大家領取"); return; }
+  var h=HIDDEN[i], hm=Number(el.getAttribute("data-m"));
+  if(!h) return;
+  if(!MEMBERS[hm]) hm=chalTarget;
+  if(S.members[hm].hiddenClaimed[i]){ toast(MEMBERS[hm].name+" 這項已經領過了"); return; }
+  if(!hiddenStatus(i,hm).met){ toast(MEMBERS[hm].name+" 還沒達成「"+h[0]+"」"); return; }
+  mutate(function(){ S.members[hm].hiddenClaimed[i]=1; S.members[hm].coins+=h[2]; },
+   "隊長游 幫 "+MEMBERS[hm].name+" 領取隱藏任務「"+h[0]+"」，"+MEMBERS[hm].name+" +"+h[2]+" 金幣");
  }
  else if(act==="fortune"){
   var t=todayStr();
-  if(S.fortunes[t]) return;
+  if(fortuneDrawnOn(t,me)) return;
+  var f=fortuneFor(t,MEMBERS[me].name);
   mutate(function(){
-   S.fortunes[t]=me;
-   MEMBERS.forEach(function(m,mi){ S.members[mi].coins+=fortuneFor(t,m.name).coins; });
-  },MEMBERS[me].name+" 抽了全隊幸運籤（"+MEMBERS.map(function(m){return m.name+" "+fortuneFor(t,m.name).grade;}).join("、")+"）");
-  toast("🔮 全隊幸運籤出爐！");
+   if(typeof S.fortunes[t]!=="object"||S.fortunes[t]===null) S.fortunes[t]={};
+   S.fortunes[t][me]=1;
+   S.members[me].coins+=f.coins;
+  },MEMBERS[me].name+" 抽了自己的幸運籤（"+f.grade+"，+"+f.coins+" 金幣）");
+  toast("🔮 "+esc(MEMBERS[me].name)+" 的幸運籤："+f.grade+"！");
  }
  else if(act==="random-quest"){
   var t2=todayStr();
@@ -1158,6 +1244,7 @@ document.addEventListener("click",function(ev){
   mutate(function(){ if(S.reminders[i]) delete S.reminders[i]; else S.reminders[i]=1; },null);
  }
  else if(act==="reset"){
+  if(me!==0){ toast("只有隊長「游」能重置"); return; }
   if(!resetArmed){ resetArmed=true; el.textContent="確定要重置全隊進度？再按一次確認";
    setTimeout(function(){resetArmed=false; if(tab==="summary") render();},4000); return; }
   resetArmed=false;
